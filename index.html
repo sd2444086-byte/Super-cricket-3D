@@ -1,0 +1,275 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SUPER CRICKET 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#071b12;color:white;font-family:Arial;overflow:hidden}
+#game{width:100vw;height:100vh;display:block}
+.top{
+ position:absolute;top:12px;left:10px;right:10px;
+ display:flex;justify-content:space-between;gap:8px;
+ pointer-events:none
+}
+.panel{background:#071b12dd;padding:12px;border-radius:12px;
+ border:1px solid #ffffff44;text-align:center}
+.panel b{font-size:22px;color:#ffe36a}
+#message{position:absolute;top:23%;width:100%;
+ text-align:center;font-size:32px;font-weight:bold;
+ color:#ffe36a;text-shadow:2px 2px 5px black}
+.controls{position:absolute;bottom:22px;width:100%;
+ display:flex;justify-content:center;gap:12px}
+button{border:0;border-radius:14px;padding:17px 19px;
+ background:#f4bd35;color:#171717;font-weight:bold;font-size:15px}
+#start{position:absolute;top:55%;left:50%;
+ transform:translate(-50%,-50%);padding:18px 35px;
+ background:#14c76c;color:white;font-size:19px}
+#hint{position:absolute;bottom:90px;width:100%;
+ text-align:center;color:white;font-size:13px}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div class="top">
+ <div class="panel">RUNS<br><b id="runs">0</b></div>
+ <div class="panel">WICKETS<br><b id="wickets">0</b></div>
+ <div class="panel">BALLS<br><b id="balls">0/12</b></div>
+</div>
+
+<div id="message">SUPER CRICKET 3D 🏏</div>
+<button id="start" onclick="startGame()">START MATCH</button>
+
+<div id="hint">गेंद आने पर सही समय पर शॉट लगाएँ!</div>
+
+<div class="controls">
+ <button onclick="shot('defend')">DEFEND</button>
+ <button onclick="shot('drive')">DRIVE</button>
+ <button onclick="shot('loft')">SIX SHOT</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const canvas=document.getElementById("game");
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x75bce9);
+scene.fog=new THREE.Fog(0x75bce9,35,75);
+
+const camera=new THREE.PerspectiveCamera(
+ 60,innerWidth/innerHeight,0.1,1000
+);
+camera.position.set(0,6,11);
+camera.lookAt(0,1,-3);
+
+const renderer=new THREE.WebGLRenderer({
+ canvas,antialias:true
+});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x31552b,2));
+const light=new THREE.DirectionalLight(0xffffff,2);
+light.position.set(-5,12,7);
+scene.add(light);
+
+function box(w,h,d,color,x,y,z){
+ const m=new THREE.Mesh(
+ new THREE.BoxGeometry(w,h,d),
+ new THREE.MeshStandardMaterial({color})
+ );
+ m.position.set(x,y,z);
+ scene.add(m);
+ return m;
+}
+
+function sphere(r,color,x,y,z){
+ const m=new THREE.Mesh(
+ new THREE.SphereGeometry(r,20,16),
+ new THREE.MeshStandardMaterial({color})
+ );
+ m.position.set(x,y,z);
+ scene.add(m);
+ return m;
+}
+
+// Ground
+box(100,.2,100,0x198b42,0,-.2,-10);
+
+// Pitch
+box(4,.12,22,0xc9a77a,0,0,-7);
+
+// Pitch lines
+box(3,.025,.12,0xffffff,0,.07,0);
+box(3,.025,.12,0xffffff,0,.07,-17);
+
+// Stumps
+for(let x of [-.22,0,.22]){
+ box(.07,1.1,.07,0xffffff,x,.55,1);
+ box(.07,1.1,.07,0xffffff,x,.55,-17);
+}
+
+// Stadium stands
+for(let z=-15;z<5;z+=3){
+ box(35,1,1,0x275a9a,0,1.1,z-5);
+ box(35,1,1,0xeeeeee,0,2.1,z-5);
+}
+
+// Batsman
+const player=new THREE.Group();
+scene.add(player);
+
+const body=sphere(.42,0x164bb0,0,1.4,1.3);
+body.scale.set(.8,1.5,.6);
+player.add(body);
+
+const head=sphere(.26,0xc98b5a,0,2.15,1.3);
+player.add(head);
+
+const bat=box(.17,1.6,.18,0xd9ad60,.65,1.1,1.4);
+const batHandle=box(.14,.35,.14,0x333333,.65,1.95,1.4);
+
+// Bowler
+const bowler=new THREE.Group();
+scene.add(bowler);
+const bbody=sphere(.35,0xd92727,0,1.2,-15);
+bbody.scale.set(.8,1.5,.6);
+bowler.add(bbody);
+bowler.add(sphere(.23,0xc98b5a,0,2,-15));
+
+// Ball
+const ball=sphere(.16,0xc90000,0,1,-13);
+ball.visible=false;
+
+// State
+let runs=0,wickets=0,balls=0;
+let active=false;
+let ballMoving=false;
+let hitDone=false;
+let swingTime=0;
+let ballSpeed=.23;
+let ballX=0;
+let shotType="drive";
+let resultTime=0;
+let ballHeight=1;
+
+const msg=document.getElementById("message");
+
+function updateScore(){
+ document.getElementById("runs").textContent=runs;
+ document.getElementById("wickets").textContent=wickets;
+ document.getElementById("balls").textContent=balls+"/12";
+}
+
+function startGame(){
+ runs=0;wickets=0;balls=0;
+ active=true;
+ updateScore();
+ document.getElementById("start").style.display="none";
+ msg.textContent="GOOD LUCK! 🏏";
+ nextBall();
+}
+
+function nextBall(){
+ if(!active)return;
+ if(balls>=12 || wickets>=3){
+ active=false;
+ msg.textContent="MATCH OVER! 🏆 "+runs+" RUNS";
+ document.getElementById("start").textContent="PLAY AGAIN";
+ document.getElementById("start").style.display="block";
+ return;
+ }
+
+ hitDone=false;
+ ballMoving=true;
+ ball.visible=true;
+ ballX=(Math.random()-.5)*1.4;
+ ball.position.set(ballX,1.1,-15);
+ ballSpeed=.19+Math.random()*.07;
+ msg.textContent="GET READY!";
+}
+
+function shot(type){
+ if(!active || !ballMoving || hitDone)return;
+ shotType=type;
+ swingTime=1;
+}
+
+function finishBall(){
+ ballMoving=false;
+ ball.visible=false;
+ balls++;
+ if(!hitDone){
+ wickets++;
+ msg.textContent="BOWLED! ❌";
+ } 
+ updateScore();
+ resultTime=45;
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+
+ if(ballMoving){
+ ball.position.z+=ballSpeed;
+ ball.position.y=1.1+Math.sin(
+ (ball.position.z+15)*.35
+ )*.18;
+ ball.position.x=ballX;
+
+ if(swingTime>0){
+ bat.rotation.x=-1.5;
+ swingTime-=.12;
+ 
+ if(!hitDone && ball.position.z>-.8 &&
+ ball.position.z<1.2){
+ hitDone=true;
+ ballMoving=false;
+ ball.visible=false;
+ balls++;
+
+ let score=shotType==="defend"?1:
+ shotType==="drive"?4:6;
+
+ if(shotType==="defend"){
+ score=Math.random()>.5?1:0;
+ }
+ if(shotType==="drive" && Math.random()<.2)score=2;
+
+ runs+=score;
+ msg.textContent=score===6?"SIX! 🚀":
+ score===4?"FOUR! 🔥":
+ score>0?score+" RUNS!":"DOT BALL";
+ updateScore();
+ resultTime=65;
+ }
+ }
+ if(swingTime<=0)bat.rotation.x=0;
+
+ if(ball.position.z>2 && ballMoving){
+ finishBall();
+ }
+ }
+
+ if(resultTime>0){
+ resultTime--;
+ if(resultTime===0 && active)nextBall();
+ }
+
+ renderer.render(scene,camera);
+}
+
+animate();
+
+window.addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
